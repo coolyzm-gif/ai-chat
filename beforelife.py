@@ -1,7 +1,6 @@
 """전생 판정소 — Streamlit + Groq + optional OpenAI image generation."""
 
 import base64
-import json
 import os
 import secrets
 
@@ -39,44 +38,21 @@ CATALOG = {
     ),
 }
 
-RESULT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "era": {"type": "string"},
-        "story": {"type": "string"},
-        "trace": {"type": "string"},
-        "last_words": {"type": "string"},
-        "image_prompt": {"type": "string"},
-    },
-    "required": ["era", "story", "trace", "last_words", "image_prompt"],
-    "additionalProperties": False,
-}
-
 SYSTEM_PROMPT = """너는 '전생 판정소'의 작가다. 전생은 재미로 보는 허구다.
-사용자에게 정해진 전생의 정체를 바꾸지 말고, 그 존재로 살았던 짧은 이야기를 써라.
-사용자의 답변은 이야기나 현생의 흔적에 자연스럽게 어울릴 때만 반영한다.
+지정된 전생의 정체를 바꾸지 말고, 그 존재로 살았던 짧은 이야기를 쓴다.
+사용자 답변은 어울릴 때만 가볍게 반영한다.
 
-문체는 누군가의 별난 옛날이야기를 차분하게 들려주듯 자연스러운 한국어다.
-평범한 설명을 하다가 한두 번 능청스럽게 웃기는 식으로 쓴다.
-억지로 웃기려고 문장마다 반전을 넣지 않는다. 딱딱한 보고서 말투, 뜬금없는
-과장, 억지 밈, 길게 늘어지는 세계관 설명과 교훈은 피한다.
+한국어로 자연스럽게 이야기한다. 한 사건이 시작되어 어떻게 되었는지 순서대로
+이어지게 쓰고, 진지하게 설명하다가 한두 번 능청스럽게 웃긴다.
+평범한 '개미'나 '잡초'를 멋진 존재로 바꾸지 말고 생활감 있게 다룬다.
+딱딱한 보고서, 억지 밈, 매 문장마다 농담, 교훈, 뜬금없는 세계관 전개를 피한다.
 
-era: story에 실제로 등장하는 시대와 장소를 짧게 적는다. 역사적 사실일 필요는 없다.
-story: 한국어로 3~4개의 짧은 문단, 총 200~320자 정도로 쓴다.
-주인공이 어떤 곳에 있었고, 어떤 일을 겪었고, 그래서 어떻게 되었는지가
-순서대로 이해되게 한다. 사건은 하나를 중심으로 전개하고 앞뒤 원인을 연결한다.
-웃음은 그 상황의 사소한 디테일과 담담한 한마디에서 나오게 한다.
-'개미'나 '잡초'처럼 평범한 정체도 그대로 존중한다. 멋진 정체로 승격시키거나
-왕궁·신화 배경을 무조건 끼워 넣지 않는다. 전설 속 존재에게도 생활감이 느껴지게 한다.
-trace: '현생에 남은 흔적'에 들어갈 짧은 두 문장. 이야기에서 실제로 일어난 일과
-지금의 구체적인 습관을 이어 준다. 뻔한 성격 분석은 피한다.
-last_words: 전생의 마지막 소원 한 문장. 이야기에 등장한 일을 떠올리게 하는
-소박하고 능청스러운 말로 쓴다.
-image_prompt: story의 바로 그 장면을 묘사하는 영어 이미지 프롬프트.
-주인공의 정체를 정확히 그리고 story에 없는 사건을 추가하지 않는다.
-세로형 수집 카드 일러스트, 영화 같은 빛, 풍부한 질감. 글자, 숫자,
-테두리, 워터마크는 넣지 않는다.
-JSON의 다섯 필드만 반환한다."""
+출력은 다음 순서로만 쓴다.
+1. 전생 이야기 3~4개의 짧은 문단. 첫 문장에서 장소와 정체를 알 수 있게 한다.
+   한 사건의 원인과 결과가 이어지게 쓴다.
+2. '현생에 남은 흔적' 제목과 이야기 속 사건에서 이어진 구체적인 습관 두 문장.
+3. '전생의 마지막 소원' 제목과 앞 이야기에서 이어지는 능청스러운 한 문장.
+JSON, 코드 블록, 글자 수 안내, 작성 과정 설명 없이 결과 본문만 쓴다."""
 
 
 def secret_value(name):
@@ -104,18 +80,13 @@ def write_past_life(api_key, model, title, category, nickname, habit, mood, inci
                 ),
             },
         ],
-        response_format={
-            "type": "json_schema",
-            "json_schema": {"name": "past_life", "strict": True, "schema": RESULT_SCHEMA},
-        },
         temperature=0.85,
         max_tokens=1800,
     )
-    content = response.choices[0].message.content
-    if not content:
+    story = response.choices[0].message.content
+    if not story or not story.strip():
         raise ValueError("빈 응답이 돌아왔어.")
-    return json.loads(content)
-
+    return story.strip()
 
 def generate_image(api_key, prompt):
     response = OpenAI(api_key=api_key).images.generate(
@@ -213,7 +184,7 @@ if submitted:
         title = secrets.choice(CATALOG[category])
         with st.spinner("남아 있는 전생 기록을 찾는 중..."):
             try:
-                record = write_past_life(groq_key, model, title, category, nickname, habit, mood, incident)
+                story = write_past_life(groq_key, model, title, category, nickname, habit, mood, incident)
             except Exception as error:
                 st.error(f"전생 기록을 불러오지 못했어. API 키와 모델 설정을 확인해 줘. ({error})")
             else:
@@ -221,14 +192,20 @@ if submitted:
                     "category": category,
                     "title": title,
                     "nickname": nickname or "익명",
-                    **record,
+                    "story": story,
+                    "image_prompt": (
+                        "Create a vertical illustrated past-life card. The main subject is "
+                        f"{title}. Depict the setting and event in this Korean story: {story}. "
+                        "Storybook realism, expressive details, cinematic lighting. "
+                        "No words, numbers, border or watermark."
+                    ),
                     "image_bytes": None,
                     "image_error": None,
                 }
                 if make_image:
                     with st.spinner("전생의 모습을 복원하는 중..."):
                         try:
-                            st.session_state.result["image_bytes"] = generate_image(image_key, record["image_prompt"])
+                            st.session_state.result["image_bytes"] = generate_image(image_key, st.session_state.result["image_prompt"])
                         except Exception as error:
                             st.session_state.result["image_error"] = image_error_message(error)
 
@@ -236,7 +213,7 @@ result = st.session_state.get("result")
 if result:
     st.markdown('<div class="result-header"><span class="result-type">전생 기록 · ' + result["category"] + '</span></div>', unsafe_allow_html=True)
     st.header(result["title"])
-    st.caption(f"{result['nickname']}님의 기록 · {result['era']}")
+    st.caption(f"{result['nickname']}님의 기록")
 
     if result["image_bytes"]:
         st.image(result["image_bytes"], use_container_width=True)
@@ -250,10 +227,6 @@ if result:
         st.warning(result["image_error"])
 
     st.markdown(result["story"])
-    st.subheader("현생에 남은 흔적")
-    st.write(result["trace"])
-    st.subheader("전생의 마지막 소원")
-    st.write(f'“{result["last_words"]}”')
 
     if image_key and not result["image_bytes"]:
         if st.button("이 전생의 이미지 생성하기", use_container_width=True):
@@ -266,11 +239,7 @@ if result:
                     result["image_error"] = image_error_message(error)
                     st.error(result["image_error"])
 
-    text_result = (
-        f"전생 판정 — {result['title']}\n{result['era']}\n\n"
-        f"{result['story']}\n\n현생에 남은 흔적\n{result['trace']}\n\n"
-        f"전생의 마지막 소원\n{result['last_words']}"
-    )
+    text_result = f"전생 판정 — {result['title']}\n\n{result['story']}"
     st.download_button("결과 글 저장", data=text_result, file_name="past_life.txt", mime="text/plain")
     st.caption("이 결과는 재미로 보는 창작 이야기야.")
 
