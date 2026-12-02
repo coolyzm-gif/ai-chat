@@ -41,7 +41,7 @@ CATALOG = {
 
 SYSTEM_PROMPT = """너는 '전생 판정소'의 작가다. 전생은 재미로 보는 허구다.
 지정된 전생의 정체를 바꾸지 말고, 그 존재로 살았던 짧은 이야기를 쓴다.
-사용자 답변은 어울릴 때만 가볍게 반영한다.
+전생 정체와 사건은 매번 새롭게 만들어 낸다.
 
 한국어로 자연스럽게 이야기한다. 한 사건이 시작되어 어떻게 되었는지 순서대로
 이어지게 쓰고, 진지하게 설명하다가 한두 번 능청스럽게 웃긴다.
@@ -67,7 +67,7 @@ def secret_value(name):
         return ""
 
 
-def write_past_life(api_key, model, title, category, nickname, habit, mood, incident):
+def write_past_life(api_key, model, title, category):
     response = Groq(api_key=api_key).chat.completions.create(
         model=model,
         messages=[
@@ -75,10 +75,9 @@ def write_past_life(api_key, model, title, category, nickname, habit, mood, inci
             {
                 "role": "user",
                 "content": (
-                    f"전생 정체: {title}\n분류: {category}\n"
-                    f"별명: {nickname or '익명'}\n습관: {habit}\n"
-                    f"오늘의 상태: {mood}\n최근의 사소한 일: {incident or '없음'}\n"
-                    "이 정체에 맞는 새로운 전생 기록을 써 줘."
+                    f"이번에 무작위로 뽑힌 전생 정체: {title}\n분류: {category}\n"
+                    "사용자 정보나 현재 생활을 추측하지 말고, 이 정체로 살았던 "
+                    "사건 하나를 새롭게 골라 자연스럽고 웃기게 써 줘."
                 ),
             },
         ],
@@ -199,16 +198,7 @@ with st.sidebar:
     model = st.selectbox("설명 생성 모델", ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
     st.caption("이미지 생성에는 별도의 OpenAI API 사용량이 발생할 수 있어.")
 
-with st.form("past_life_form"):
-    nickname = st.text_input("이름 또는 별명", max_chars=20, placeholder="없으면 익명으로 판정")
-    habit = st.selectbox(
-        "자주 하는 행동",
-        ["괜히 물건을 정리한다", "약속보다 일찍 도착한다", "미루다가 한 번에 해결한다", "눈치를 빨리 챈다", "별일 아닌데 자부심을 느낀다", "어디서든 잘 잔다"],
-    )
-    mood = st.selectbox("오늘의 상태", ["평범함", "조금 지침", "근거 없이 자신감 있음", "억울함", "괜히 설렘"])
-    incident = st.text_input("최근 있었던 사소한 일 · 선택", max_chars=120, placeholder="예: 버스를 눈앞에서 놓쳤다")
-    make_image = st.checkbox("결과 이미지도 생성", value=bool(image_key), disabled=not bool(image_key))
-    submitted = st.form_submit_button("내 전생 확인하기", type="primary", use_container_width=True)
+submitted = st.button("내 전생 확인하기", type="primary", use_container_width=True)
 
 if submitted:
     if not groq_key:
@@ -218,14 +208,13 @@ if submitted:
         title = secrets.choice(CATALOG[category])
         with st.spinner("남아 있는 전생 기록을 찾는 중..."):
             try:
-                story = readable_story(write_past_life(groq_key, model, title, category, nickname, habit, mood, incident))
+                story = readable_story(write_past_life(groq_key, model, title, category))
             except Exception as error:
                 st.error(f"전생 기록을 불러오지 못했어. API 키와 모델 설정을 확인해 줘. ({error})")
             else:
                 st.session_state.result = {
                     "category": category,
                     "title": title,
-                    "nickname": nickname or "익명",
                     "story": story,
                     "image_prompt": (
                         "Create a vertical illustrated past-life card. The main subject is "
@@ -236,7 +225,7 @@ if submitted:
                     "image_bytes": None,
                     "image_error": None,
                 }
-                if make_image:
+                if image_key:
                     with st.spinner("전생의 모습을 복원하는 중..."):
                         try:
                             st.session_state.result["image_bytes"] = generate_image(image_key, st.session_state.result["image_prompt"])
@@ -247,7 +236,7 @@ result = st.session_state.get("result")
 if result:
     st.markdown('<div class="result-header"><span class="result-type">전생 기록 · ' + result["category"] + '</span></div>', unsafe_allow_html=True)
     st.header(result["title"])
-    st.caption(f"{result['nickname']}님의 기록")
+    st.caption("어딘가에 남아 있던 당신의 기록")
 
     if result["image_bytes"]:
         st.image(result["image_bytes"], use_container_width=True)
