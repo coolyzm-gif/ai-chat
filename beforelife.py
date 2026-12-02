@@ -225,13 +225,6 @@ if submitted:
                     "image_bytes": None,
                     "image_error": None,
                 }
-                if image_key:
-                    with st.spinner("전생의 모습을 복원하는 중..."):
-                        try:
-                            st.session_state.result["image_bytes"] = generate_image(image_key, st.session_state.result["image_prompt"])
-                        except Exception as error:
-                            st.session_state.result["image_error"] = image_error_message(error)
-
 result = st.session_state.get("result")
 if result:
     st.markdown('<div class="result-header"><span class="result-type">전생 기록 · ' + result["category"] + '</span></div>', unsafe_allow_html=True)
@@ -253,7 +246,8 @@ if result:
     st.markdown(display_story)
 
     if image_key and not result["image_bytes"]:
-        if st.button("이 전생의 이미지 생성하기", use_container_width=True):
+        st.caption("이미지는 아래 버튼을 누를 때만 생성돼. OpenAI API 요금이 별도로 발생해.")
+        if st.button("이미지 생성하기 · 유료 API 사용", use_container_width=True):
             with st.spinner("전생의 모습을 복원하는 중..."):
                 try:
                     result["image_bytes"] = generate_image(image_key, result["image_prompt"])
