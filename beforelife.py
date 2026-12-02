@@ -171,6 +171,36 @@ def generate_image(api_key, prompt):
     return base64.b64decode(response.data[0].b64_json)
 
 
+def image_error_message(error):
+    status = getattr(error, "status_code", None)
+    code = getattr(error, "code", None)
+    body = getattr(error, "body", None)
+    if not code and isinstance(body, dict):
+        code = body.get("code") or body.get("error", {}).get("code")
+
+    if status == 401:
+        advice = "OpenAI API 키가 유효하지 않아. 이미지용 키를 다시 확인해 줘."
+    elif status == 403:
+        advice = "이미지 모델에 접근할 권한이 없어. API 프로젝트 권한이나 조직 인증 상태를 확인해 줘."
+    elif status == 429 and code in {
+        "insufficient_quota", "credit_balance_exhausted",
+        "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+    }:
+        advice = "OpenAI API 잔액 또는 사용 한도에 걸렸어. API 플랫폼의 Billing과 Limits를 확인해 줘."
+    elif status == 429:
+        advice = "이미지 API 요청 제한에 걸렸어. 잠시 뒤 다시 시도해 줘."
+    elif status == 400:
+        advice = "이미지 생성 요청이 거절됐어. 모델 사용 권한이나 요청 설정을 확인해 줘."
+    elif status and status >= 500:
+        advice = "이미지 서버에 일시적인 문제가 생겼어. 잠시 뒤 다시 시도해 줘."
+    else:
+        advice = "이미지 생성에 실패했어. API 연결과 키 설정을 확인해 줘."
+
+    details = ", ".join(str(part) for part in (status, code) if part)
+    return f"{advice} (오류: {details})" if details else advice
+
+
 st.markdown(
     """<style>
     .stApp {background: #101012; color: #ece8dd;}
@@ -241,7 +271,7 @@ if submitted:
                         try:
                             st.session_state.result["image_bytes"] = generate_image(image_key, record["image_prompt"])
                         except Exception as error:
-                            st.session_state.result["image_error"] = str(error)
+                            st.session_state.result["image_error"] = image_error_message(error)
 
 result = st.session_state.get("result")
 if result:
@@ -258,7 +288,7 @@ if result:
             mime="image/png",
         )
     elif result["image_error"]:
-        st.warning("설명은 완성됐어. 이미지 생성은 실패했으니 키나 사용 한도를 확인해 줘.")
+        st.warning(result["image_error"])
 
     st.markdown(result["story"])
     st.subheader("현생에 남은 흔적")
@@ -274,8 +304,8 @@ if result:
                     result["image_error"] = None
                     st.rerun()
                 except Exception as error:
-                    result["image_error"] = str(error)
-                    st.error(f"이미지 생성 실패: {error}")
+                    result["image_error"] = image_error_message(error)
+                    st.error(result["image_error"])
 
     text_result = (
         f"전생 판정 — {result['title']}\n{result['era']}\n\n"
