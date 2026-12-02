@@ -1,6 +1,7 @@
 """전생 판정소 — Streamlit + Groq + optional OpenAI image generation."""
 
 import base64
+import json
 import os
 import secrets
 
@@ -52,7 +53,8 @@ SYSTEM_PROMPT = """너는 '전생 판정소'의 작가다. 전생은 재미로 �
    한 사건의 원인과 결과가 이어지게 쓴다.
 2. '현생에 남은 흔적' 제목과 이야기 속 사건에서 이어진 구체적인 습관 두 문장.
 3. '전생의 마지막 소원' 제목과 앞 이야기에서 이어지는 능청스러운 한 문장.
-JSON, 코드 블록, 글자 수 안내, 작성 과정 설명 없이 결과 본문만 쓴다."""
+첫 문장은 '당신의 전생은'으로 시작한다. 장소와 사건이 서로 자연스럽게 이어져야 한다.
+중괄호, 따옴표, JSON 키, 코드 블록, 작성 과정 설명 없이 결과 본문만 쓴다."""
 
 
 def secret_value(name):
@@ -87,6 +89,38 @@ def write_past_life(api_key, model, title, category, nickname, habit, mood, inci
     if not story or not story.strip():
         raise ValueError("빈 응답이 돌아왔어.")
     return story.strip()
+
+def readable_story(content):
+    """Turn a model's accidental JSON response into readable Korean prose."""
+    raw = content.strip()
+    if raw.startswith("```") and raw.endswith("```"):
+        raw = "\n".join(raw.splitlines()[1:-1]).strip()
+
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return raw
+
+    if isinstance(parsed, str):
+        return parsed.strip()
+    if not isinstance(parsed, dict):
+        return raw
+
+    fields = (
+        ("전생 이야기", ("전생 이야기", "story")),
+        ("현생에 남은 흔적", ("현생에 남은 흔적", "trace")),
+        ("전생의 마지막 소원", ("전생의 마지막 소원", "last_words")),
+    )
+    parts = []
+    for heading, keys in fields:
+        value = next((parsed[key] for key in keys if isinstance(parsed.get(key), str)), "")
+        if value.strip():
+            parts.append(value.strip() if heading == "전생 이야기" else f"### {heading}\n\n{value.strip()}")
+
+    if parts:
+        return "\n\n".join(parts)
+    return "\n\n".join(value.strip() for value in parsed.values() if isinstance(value, str)) or raw
+
 
 def generate_image(api_key, prompt):
     response = OpenAI(api_key=api_key).images.generate(
@@ -184,7 +218,7 @@ if submitted:
         title = secrets.choice(CATALOG[category])
         with st.spinner("남아 있는 전생 기록을 찾는 중..."):
             try:
-                story = write_past_life(groq_key, model, title, category, nickname, habit, mood, incident)
+                story = readable_story(write_past_life(groq_key, model, title, category, nickname, habit, mood, incident))
             except Exception as error:
                 st.error(f"전생 기록을 불러오지 못했어. API 키와 모델 설정을 확인해 줘. ({error})")
             else:
@@ -226,7 +260,8 @@ if result:
     elif result["image_error"]:
         st.warning(result["image_error"])
 
-    st.markdown(result["story"])
+    display_story = readable_story(result["story"])
+    st.markdown(display_story)
 
     if image_key and not result["image_bytes"]:
         if st.button("이 전생의 이미지 생성하기", use_container_width=True):
@@ -239,7 +274,7 @@ if result:
                     result["image_error"] = image_error_message(error)
                     st.error(result["image_error"])
 
-    text_result = f"전생 판정 — {result['title']}\n\n{result['story']}"
+    text_result = f"전생 판정 — {result['title']}\n\n{display_story}"
     st.download_button("결과 글 저장", data=text_result, file_name="past_life.txt", mime="text/plain")
     st.caption("이 결과는 재미로 보는 창작 이야기야.")
 
