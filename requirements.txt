@@ -1,1 +1,3 @@
-groq
+streamlit>=1.40,<2
+groq>=0.18,<1
+openai>=1.60,<3
