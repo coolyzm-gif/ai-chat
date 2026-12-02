@@ -1,273 +1,92 @@
-"""전생 판정소 — Streamlit + Groq + optional OpenAI image generation."""
-
-import base64
-import json
-import os
-import secrets
+"""전생 뽑기 — 미리 그린 그림과 짧은 이야기 중 하나를 보여 준다."""
+from pathlib import Path
+from secrets import choice
 
 import streamlit as st
-from groq import Groq
-from openai import OpenAI
 
 
-st.set_page_config(page_title="전생 판정소", page_icon="🪨", layout="centered")
-
-CATALOG = {
-    "사물": (
-        "조약돌", "완두콩", "모래알", "몽당연필",
-        "못", "문고리", "뚜껑", "감자",
-        "양초", "지도", "나무토막", "책갈피",
-        "양말", "단추", "동전", "의자",
-    ),
-    "동물과 식물": (
-        "개미", "잡초", "달팽이", "비둘기",
-        "참새", "갈매기", "잉어", "고양이",
-        "버섯", "민들레", "염소", "새우",
-        "바퀴벌레", "게", "다람쥐", "해파리",
-    ),
-    "사람": (
-        "병사", "대장장이", "점술사", "회계사",
-        "사서", "음악가", "선원", "석공",
-        "시종", "종지기", "야간 경비원", "서기",
-        "우산 수리공", "여관 주인", "정원사", "문지기",
-    ),
-    "전설 속 존재": (
-        "구름 정령", "드래곤", "지니", "운명의 정령",
-        "도깨비", "그리핀", "불사조", "토끼 신령",
-        "마녀", "요정", "해룡", "스핑크스",
-        "구미호", "그림자 신", "천둥 신", "숲의 수호자",
-    ),
-}
-
-SYSTEM_PROMPT = """너는 '전생 판정소'의 작가다. 전생은 재미로 보는 허구다.
-지정된 전생의 정체를 바꾸지 말고, 그 존재로 살았던 짧은 이야기를 쓴다.
-정체의 이름은 그대로 두고, 그 존재가 어디서 무슨 일을 겪었는지 상상한다.
-사건에는 그림 한 장으로 보여 줄 수 있는 순간이 있다. 예를 들어 왕좌 다리가 짧아서
-그 밑에 조약돌 하나를 괴었다면, 용왕이 칭찬하는 건 의자를 만든 목수다.
-이 예의 장소와 인물은 반복하지 말고, 뽑힌 존재에 어울리는 사정에서 웃음이 나오게 한다.
-
-한국어로 자연스럽게 이야기한다. 한 사건이 시작되어 어떻게 되었는지 순서대로
-이어지게 쓰고, 진지하게 설명하다가 한두 번 능청스럽게 웃긴다.
-평범한 '개미'나 '잡초'를 멋진 존재로 바꾸지 말고 생활감 있게 다룬다.
-딱딱한 보고서, 억지 밈, 매 문장마다 농담, 교훈, 뜬금없는 세계관 전개를 피한다.
-
-출력은 다음 순서로만 쓴다.
-1. 전생 이야기 3~4개의 짧은 문단. 첫 문장에서 장소와 정체를 알 수 있게 한다.
-   한 사건의 원인과 결과가 이어지게 쓴다.
-2. '현생에 남은 흔적' 제목과 이야기 속 사건에서 이어진 구체적인 습관 두 문장.
-3. '전생의 마지막 소원' 제목과 앞 이야기에서 이어지는 능청스러운 한 문장.
-첫 문장은 '당신의 전생은'으로 시작한다. 장소와 사건이 서로 자연스럽게 이어져야 한다.
-중괄호, 따옴표, JSON 키, 코드 블록, 작성 과정 설명 없이 결과 본문만 쓴다."""
-
-
-def secret_value(name):
-    """Allow local input, environment variables, or Streamlit Cloud secrets."""
-    if os.getenv(name):
-        return os.environ[name]
-    try:
-        return st.secrets.get(name, "")
-    except (FileNotFoundError, KeyError):
-        return ""
-
-
-def write_past_life(api_key, model, title, category):
-    response = Groq(api_key=api_key).chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": (
-                    f"이번에 무작위로 뽑힌 전생 정체: {title}\n분류: {category}\n"
-                    "사용자 정보나 현재 생활을 추측하지 말고, 이 정체로 살았던 "
-                    "사건 하나를 새롭게 골라 자연스럽고 웃기게 써 줘."
-                ),
-            },
-        ],
-        temperature=0.85,
-        max_tokens=1800,
-    )
-    story = response.choices[0].message.content
-    if not story or not story.strip():
-        raise ValueError("빈 응답이 돌아왔어.")
-    return story.strip()
-
-def readable_story(content):
-    """Turn a model's accidental JSON response into readable Korean prose."""
-    raw = content.strip()
-    if raw.startswith("```") and raw.endswith("```"):
-        raw = "\n".join(raw.splitlines()[1:-1]).strip()
-
-    try:
-        parsed = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return raw
-
-    if isinstance(parsed, str):
-        return parsed.strip()
-    if not isinstance(parsed, dict):
-        return raw
-
-    fields = (
-        ("전생 이야기", ("전생 이야기", "story")),
-        ("현생에 남은 흔적", ("현생에 남은 흔적", "trace")),
-        ("전생의 마지막 소원", ("전생의 마지막 소원", "last_words")),
-    )
-    parts = []
-    for heading, keys in fields:
-        value = next((parsed[key] for key in keys if isinstance(parsed.get(key), str)), "")
-        if value.strip():
-            parts.append(value.strip() if heading == "전생 이야기" else f"### {heading}\n\n{value.strip()}")
-
-    if parts:
-        return "\n\n".join(parts)
-    return "\n\n".join(value.strip() for value in parsed.values() if isinstance(value, str)) or raw
-
-
-def generate_image(api_key, title, story):
-    prompt = f"""전생이 '{title}'인 주인공의 이야기를 세로 판타지 삽화 한 장으로 그린다.
-아래 기록 중 전생에서 실제로 일어난 한 순간을 골라, 그때의 장소와 행동을 그대로 보여 준다.
-먼저 상황이 읽히고, 시선을 따라가면 주인공이 맡은 뜻밖의 역할이 보이게 구도를 잡는다.
-주인공이 작아도 윤곽과 행동이 한눈에 보이게 한다. 사물이라면 본래 모양을 살리고,
-표정이 필요할 때는 눈과 입을 작게 그린다. 주변 인물은 자기 일에 진지하게 몰두한다.
-고전 동화책의 세밀한 채색화처럼 옷감이나 돌의 결, 빛이 닿는 면을 공들여 그린다.
-장소에 어울리는 색과 광원을 고르고, 배경은 멀어질수록 윤곽을 부드럽게 처리한다.
-화면은 그림으로 가득 채운다. 글씨, 말풍선, 카드 테두리, 워터마크는 넣지 않는다.
-
-전생 기록
-{story}"""
-    response = OpenAI(api_key=api_key).images.generate(
-        model="gpt-image-2.6-flare",
-        prompt=prompt,
-        n=1,
-        size="1024x1536",
-        quality="medium",
-    )
-    if not response.data or not response.data[0].b64_json:
-        raise ValueError("이미지 데이터가 비어 있어.")
-    return base64.b64decode(response.data[0].b64_json)
-
-
-def image_error_message(error):
-    status = getattr(error, "status_code", None)
-    code = getattr(error, "code", None)
-    body = getattr(error, "body", None)
-    if not code and isinstance(body, dict):
-        code = body.get("code") or body.get("error", {}).get("code")
-
-    if status == 401:
-        advice = "OpenAI API 키가 유효하지 않아. 이미지용 키를 다시 확인해 줘."
-    elif status == 403:
-        advice = "이미지 모델에 접근할 권한이 없어. API 프로젝트 권한이나 조직 인증 상태를 확인해 줘."
-    elif status == 429 and code in {
-        "insufficient_quota", "credit_balance_exhausted",
-        "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
-        "organization_usage_limit_exceeded",
-    }:
-        advice = "OpenAI API 잔액 또는 사용 한도에 걸렸어. API 플랫폼의 Billing과 Limits를 확인해 줘."
-    elif status == 429:
-        advice = "이미지 API 요청 제한에 걸렸어. 잠시 뒤 다시 시도해 줘."
-    elif status == 400:
-        advice = "이미지 생성 요청이 거절됐어. 모델 사용 권한이나 요청 설정을 확인해 줘."
-    elif status and status >= 500:
-        advice = "이미지 서버에 일시적인 문제가 생겼어. 잠시 뒤 다시 시도해 줘."
-    else:
-        advice = "이미지 생성에 실패했어. API 연결과 키 설정을 확인해 줘."
-
-    details = ", ".join(str(part) for part in (status, code) if part)
-    return f"{advice} (오류: {details})" if details else advice
-
-
-st.markdown(
-    """<style>
-    .stApp {background: #101012; color: #ece8dd;}
-    [data-testid="stSidebar"] {background: #19191b;}
-    h1, h2, h3 {color: #f3ede2;}
-    .eyebrow {color: #e8a36b; letter-spacing: .24em; font-size: .78rem;}
-    .intro {color: #bdb8ae; font-size: 1.06rem; line-height: 1.7;}
-    .result-header {border-top: 1px solid #66544b; padding-top: 1.4rem;}
-    .result-type {color: #e8a36b; letter-spacing: .12em; font-size: .83rem;}
-    .stButton button[kind="primary"] {background: #dc7a42; color: #181311; border: 0;}
-    </style>""",
-    unsafe_allow_html=True,
+st.set_page_config(page_title="전생 뽑기", page_icon="🪨", layout="centered")
+ART_DIR = Path(__file__).resolve().parent / "past_life_art"
+# 그림 파일 이름, 전생 이름, 설명
+CARDS = (
+    ("pebble", "조약돌", "용왕의 왕좌가 기울 때마다 네가 밑에서 받쳐 줬어. 솜씨 좋다고 상 받은 건 목수였어."),
+    ("pea", "완두콩", "은쟁반 위에서 포크를 세 번 피했어. 왕실 만찬에서 너만 배부르게 굴러다녔어."),
+    ("sand", "모래알", "모래시계에서 늘 마지막으로 떨어졌어. 네가 퇴근해야 다들 시험지를 냈어."),
+    ("pencil", "몽당연필", "시인은 널 잡으려고 손톱까지 길렀어. 정작 네가 마지막으로 쓴 건 장 볼 목록이었어."),
+    ("nail", "못", "너는 조금 휘었는데 초상화는 똑바로 걸렸어. 그래서 다들 벽이 비뚤어진 줄 알아."),
+    ("handle", "문고리", "성문에서 손님을 전부 악수로 맞이했어. 덕분에 얼굴 한복판만 반들반들해."),
+    ("lid", "뚜껑", "항아리에서 떨어져 부엌 한 바퀴를 돌았어. 접시인 줄 알고 누가 반찬을 올릴 뻔했어."),
+    ("potato", "감자", "지하 저장고에서 혼자 싹을 틔웠어. 왕관처럼 자라서 며칠은 꽤 위엄 있었어."),
+    ("candle", "양초", "야간 경비가 시간을 보겠다며 널 해시계 옆에 세웠어. 몇 시로 할지는 네가 정했어."),
+    ("map", "지도", "여행자가 널 거꾸로 들고 반나절을 걸었어. 돌아오는 길은 기가 막히게 잘 찾더라."),
+    ("log", "나무토막", "개울에 걸렸더니 개구리 한 마리가 올라탔어. 잠깐 쉬는 줄 알았는데 거기서 겨울을 났어."),
+    ("bookmark", "책갈피", "대작 소설의 8쪽을 맡았어. 주인이 책을 세 번이나 이사시켰는데 넌 계속 8쪽이었어."),
+    ("sock", "양말", "빨랫줄에 혼자 남았어. 짝이 어디 갔는지 집 안에서 유일하게 너만 알고 있었어."),
+    ("button", "단추", "연회 세 번째 접시에서 조용히 퇴장했어. 널 놓친 사람도 그게 서로에게 낫다고 생각했어."),
+    ("coin", "동전", "소원 분수에 떨어졌어. 주인이 빌었던 소원은 부자가 되는 거였고, 시작부터 동전 하나가 모자랐어."),
+    ("chair", "의자", "귀빈이 앉을 자리였는데 고양이가 먼저 왔어. 귀빈은 서서 인사했어."),
+    ("ant", "개미", "크루아상 부스러기를 통째로 집까지 끌고 왔어. 현관에서 결국 잘라 먹었어."),
+    ("weed", "잡초", "궁궐 마당의 돌 틈에 자리 잡았어. 정원사가 도면까지 펼쳐 보고서야 네가 무단 입주한 걸 알았어."),
+    ("snail", "달팽이", "잎사귀 다리로 웅덩이를 건넜어. 중간쯤 갔을 때 웅덩이는 이미 말라 있었어."),
+    ("pigeon", "비둘기", "광장에서 제일 전망 좋은 자리를 차지했어. 동상 제작자는 그 자리를 말의 정수리라고 불렀어."),
+    ("sparrow", "참새", "찻잔 받침에서 목욕하는 걸 좋아했어. 찻잔이 돌아오면 영업 종료였어."),
+    ("gull", "갈매기", "배 타고 온 관광객 손에서 감자튀김 하나를 낚아챘어. 덕분에 그 사람 여행 사진엔 네가 제일 잘 나왔어."),
+    ("carp", "잉어", "연못에 잘생긴 잉어가 있길래 매일 찾아갔어. 바람 부는 날만 얼굴이 좀 달랐어."),
+    ("cat", "고양이", "폭신한 침대를 선물받고 택배 상자에서 잤어. 침대는 다음 상자가 올 때까지 비워 뒀어."),
+    ("mushroom", "버섯", "비 오는 날 딱정벌레한테 갓 밑을 내줬어. 비가 그치자 녀석은 천장 한 입 먹고 갔어."),
+    ("dandelion", "민들레", "씨앗들을 멀리 보내려고 바람을 기다렸어. 제일 먼저 독립한 녀석은 바로 옆 화분에 살아."),
+    ("goat", "염소", "연회 초대장을 받자마자 한 귀퉁이를 먹었어. 하필 주소가 적힌 쪽이었어."),
+    ("shrimp", "새우", "뒷걸음질로 바위틈을 기가 막히게 빠져나왔어. 나와 보니 아까 들어간 곳이었어."),
+    ("roach", "바퀴벌레", "깊은 밤 궁중 주방을 순찰했어. 불이 켜지면 요리사와 네가 서로 다른 방향으로 뛰었어."),
+    ("crab", "게", "조개껍데기 하나 들고 새집으로 이사했어. 짐이 문에 걸렸는데 몸이 원래 옆이라 더 틀 데가 없었어."),
+    ("squirrel", "다람쥐", "도토리를 숨긴 곳이 생각났을 땐 벌써 싹이 났어. 그렇게 본의 아니게 임업을 시작했어."),
+    ("jelly", "해파리", "친구들이랑 둥글게 모여 있다가 혼자 떠났어. 딱히 기분 상한 건 없고 물살이 그쪽이었어."),
+    ("soldier", "병사", "궁 앞에서 위풍당당한 발소리를 듣고 경례했어. 거위였는데 어찌나 당당하던지 끝까지 손을 못 내렸어."),
+    ("smith", "대장장이", "평생 만든 편자 중 모양이 제일 예쁜 걸 가게에 남겼어. 문이 자꾸 닫히는 문제를 해결했어."),
+    ("seer", "점술사", "수정구슬에 고양이 얼굴이 보인다고 했어. 손님이 고개를 끄덕였고 구슬 뒤에서 야옹 소리가 났어."),
+    ("accountant", "회계사", "궁중 장부가 딱 한 냥씩 어긋났어. 주판 옆에서 자던 고양이를 깨우니까 두 냥이 어긋났어."),
+    ("librarian", "사서", "누가 자꾸 책을 맨 위 칸에 밀어 넣어서 사다리를 샀어. 한 칸만 더 긴 걸 살 걸 그랬어."),
+    ("musician", "음악가", "빈 광장에서 비둘기 한 마리를 위해 끝까지 연주했어. 인사를 하니까 빵 주는 줄 알고 가까이 오더라."),
+    ("sailor", "선원", "소나기가 오는 날 갑판 청소를 맡았어. 선장이 양동이를 가져다주길래 뒤집어서 앉았어."),
+    ("mason", "석공", "네가 깎은 흉상엔 비둘기가 유독 자주 왔어. 작품이 완성된 뒤에도 매일 출근하게 됐어."),
+    ("attendant", "시종", "빵을 나르다가 왕실 강아지에게 추월당했어. 왕 앞엔 은쟁반만 아주 정중하게 도착했어."),
+    ("ringer", "종지기", "종을 치려면 줄에 온몸을 매달아야 했어. 마을에서 해 뜰 때마다 공중에 뜨는 건 너뿐이었어."),
+    ("watch", "야간 경비원", "경비견이 깰까 봐 발소리를 죽이고 순찰했어. 근무 평가가 나오자 둘 다 조용히 잘했다더라."),
+    ("scribe", "서기", "왕의 명령을 한 글자도 안 틀리고 받아 적었어. 다 쓴 종이를 건네다가 엄지 도장까지 찍었어."),
+    ("umbrella", "우산 수리공", "남의 우산을 접수 순서대로 고쳤어. 줄 서는 사람들은 네 우산에서 물이 새는 걸로 가게를 찾았어."),
+    ("innkeeper", "여관 주인", "빈방이 하나뿐인데 암탉이 먼저 들어갔어. 아침에 보니 숙박비는 달걀로 두고 갔더라."),
+    ("gardener", "정원사", "울타리를 다듬고 돌아서면 꼭 새순 하나가 삐져나왔어. 나중엔 그 녀석 키에 맞춰 나머지를 길렀어."),
+    ("gatekeeper", "문지기", "왕궁에 드나드는 손님 이름을 빠짐없이 적었어. 문 밑으로 다니는 고양이한테만 이름을 여섯 번 물었어."),
+    ("cloud", "구름 정령", "비 내리는 일이 직업인데 비 맞는 건 싫어했어. 우산을 산 뒤로는 꽤 만족하며 일했어."),
+    ("dragon", "드래곤", "입김으로 빵 굽는 솜씨가 대단했어. 재채기가 나오는 날은 그냥 잼만 먹었어."),
+    ("genie", "지니", "램프에서 멋지게 나왔는데 양탄자 뒤였어. 첫 번째 소원은 매번 거기서 좀 나와 달라는 거였어."),
+    ("fate", "운명의 정령", "인연의 실 두 가닥이 엉켜서 한참 풀었어. 그사이 당사자들은 벌써 결혼 날짜를 잡았어."),
+    ("dokkaebi", "도깨비", "방망이 자루가 갈라져서 새 방망이 하나 나오라고 두드렸어. 그게 마지막 한 방이었어."),
+    ("griffin", "그리핀", "왕실의 알을 지키라는 명령을 받았어. 사흘 뒤 병아리가 태어났고 널 보자마자 엄마라고 했어."),
+    ("phoenix", "불사조", "잿더미에서 화려하게 부활했어. 그날 빨래를 다시 해야 했던 사람만 박수를 안 쳤어."),
+    ("rabbit", "토끼 신령", "달에서 떡을 찧었는데 방망이에 죄다 달라붙었어. 그냥 손잡이 달린 떡이라고 내놨어."),
+    ("witch", "마녀", "빗자루에 비행 마법을 너무 잘 걸었어. 외출은 편해졌고 청소는 손으로 했어."),
+    ("fairy", "요정", "잎사귀 아래에서 비가 그치길 기다렸어. 위에 맺힌 이슬 때문에 그 잎 아래만 오후까지 비가 왔어."),
+    ("sea-dragon", "해룡", "용궁 행사에서 입으로 물방울 고리를 만들었어. 엄숙한 즉위식이었는데 물고기들이 자꾸 통과했어."),
+    ("sphinx", "스핑크스", "지나가려면 수수께끼를 풀어야 한다고 했어. 고양이는 네 앞발 사이에 누웠어. 지나갈 생각이 없었거든."),
+    ("fox", "구미호", "몸은 담장 틈으로 쏙 빠져나왔어. 꼬리를 세어 보니 아직 셋이 담장 안에서 차례를 기다렸어."),
+    ("shadow", "그림자 신", "한낮 광장에서 숨바꼭질을 했어. 가로등 하나에 의지했는데 해가 움직일 때마다 너도 조금씩 옮겨야 했어."),
+    ("thunder", "천둥 신", "천둥을 칠 땐 누구보다 먼저 귀를 막았어. 마을 사람들은 네가 귀를 만지는 걸 보고 빨래를 걷었어."),
+    ("guardian", "숲의 수호자", "길 잃은 달팽이 한 마리를 집까지 안내했어. 당일 순찰은 그걸로 끝났어."),
 )
 
-st.markdown('<div class="eyebrow">PAST LIFE ARCHIVE</div>', unsafe_allow_html=True)
-st.title("전생 판정소")
-st.markdown(
-    '<p class="intro">당신의 전생을 찾아드립니다. 왕국을 구했을 수도 있고, 왕국의 의자 밑에 있었을 수도 있습니다.</p>',
-    unsafe_allow_html=True,
-)
 
-with st.sidebar:
-    st.header("API 설정")
-    stored_groq = secret_value("GROQ_API_KEY")
-    stored_openai = secret_value("OPENAI_API_KEY")
-    groq_key = stored_groq or st.text_input("Groq API Key", type="password")
-    image_key = stored_openai or st.text_input("OpenAI API Key · 이미지용", type="password")
-    if stored_groq:
-        st.caption("Groq 키 연결됨")
-    if stored_openai:
-        st.caption("이미지 키 연결됨")
-    model = st.selectbox("설명 생성 모델", ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
-    st.caption("이미지 생성에는 별도의 OpenAI API 사용량이 발생할 수 있어.")
-
-submitted = st.button("내 전생 확인하기", type="primary", use_container_width=True)
-
-if submitted:
-    if not groq_key:
-        st.warning("왼쪽에서 Groq API Key를 입력해 줘.")
-    else:
-        category = secrets.choice(tuple(CATALOG))
-        title = secrets.choice(CATALOG[category])
-        with st.spinner("남아 있는 전생 기록을 찾는 중..."):
-            try:
-                story = readable_story(write_past_life(groq_key, model, title, category))
-            except Exception as error:
-                st.error(f"전생 기록을 불러오지 못했어. API 키와 모델 설정을 확인해 줘. ({error})")
-            else:
-                st.session_state.result = {
-                    "category": category,
-                    "title": title,
-                    "story": story,
-                    "image_bytes": None,
-                    "image_error": None,
-                }
-result = st.session_state.get("result")
-if result:
-    st.markdown('<div class="result-header"><span class="result-type">전생 기록 · ' + result["category"] + '</span></div>', unsafe_allow_html=True)
-    st.header(result["title"])
-    st.caption("어딘가에 남아 있던 당신의 기록")
-
-    if result["image_bytes"]:
-        st.image(result["image_bytes"], use_container_width=True)
-        st.download_button(
-            "전생 이미지 저장",
-            data=result["image_bytes"],
-            file_name="past_life.png",
-            mime="image/png",
-        )
-    elif result["image_error"]:
-        st.warning(result["image_error"])
-
-    display_story = readable_story(result["story"])
-    st.markdown(display_story)
-
-    if image_key and not result["image_bytes"]:
-        st.caption("이미지는 아래 버튼을 누를 때만 생성돼. OpenAI API 요금이 별도로 발생해.")
-        if st.button("이미지 생성하기 · 유료 API 사용", use_container_width=True):
-            with st.spinner("전생의 모습을 복원하는 중..."):
-                try:
-                    result["image_bytes"] = generate_image(image_key, result["title"], display_story)
-                    result["image_error"] = None
-                    st.rerun()
-                except Exception as error:
-                    result["image_error"] = image_error_message(error)
-                    st.error(result["image_error"])
-
-    text_result = f"전생 판정 — {result['title']}\n\n{display_story}"
-    st.download_button("결과 글 저장", data=text_result, file_name="past_life.txt", mime="text/plain")
-    st.caption("이 결과는 재미로 보는 창작 이야기야.")
+def draw_card():
+    previous = st.session_state.get("past_life_index")
+    choices = [i for i in range(len(CARDS)) if i != previous]
+    st.session_state.past_life_index = choice(choices)
 
 
+if "past_life_index" not in st.session_state:
+    draw_card()
 
+image_name, title, story = CARDS[st.session_state.past_life_index]
+st.header(f"당신의 전생은… {title}")
+st.image(str(ART_DIR / f"{image_name}.webp"), width=340)
+st.write(story)
+st.button("다시 뽑기", on_click=draw_card, type="primary")
