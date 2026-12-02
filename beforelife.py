@@ -41,7 +41,10 @@ CATALOG = {
 
 SYSTEM_PROMPT = """너는 '전생 판정소'의 작가다. 전생은 재미로 보는 허구다.
 지정된 전생의 정체를 바꾸지 말고, 그 존재로 살았던 짧은 이야기를 쓴다.
-전생 정체와 사건은 매번 새롭게 만들어 낸다.
+정체의 이름은 그대로 두고, 그 존재가 어디서 무슨 일을 겪었는지 상상한다.
+사건에는 그림 한 장으로 보여 줄 수 있는 순간이 있다. 예를 들어 왕좌 다리가 짧아서
+그 밑에 조약돌 하나를 괴었다면, 용왕이 칭찬하는 건 의자를 만든 목수다.
+이 예의 장소와 인물은 반복하지 말고, 뽑힌 존재에 어울리는 사정에서 웃음이 나오게 한다.
 
 한국어로 자연스럽게 이야기한다. 한 사건이 시작되어 어떻게 되었는지 순서대로
 이어지게 쓰고, 진지하게 설명하다가 한두 번 능청스럽게 웃긴다.
@@ -121,7 +124,18 @@ def readable_story(content):
     return "\n\n".join(value.strip() for value in parsed.values() if isinstance(value, str)) or raw
 
 
-def generate_image(api_key, prompt):
+def generate_image(api_key, title, story):
+    prompt = f"""전생이 '{title}'인 주인공의 이야기를 세로 판타지 삽화 한 장으로 그린다.
+아래 기록 중 전생에서 실제로 일어난 한 순간을 골라, 그때의 장소와 행동을 그대로 보여 준다.
+먼저 상황이 읽히고, 시선을 따라가면 주인공이 맡은 뜻밖의 역할이 보이게 구도를 잡는다.
+주인공이 작아도 윤곽과 행동이 한눈에 보이게 한다. 사물이라면 본래 모양을 살리고,
+표정이 필요할 때는 눈과 입을 작게 그린다. 주변 인물은 자기 일에 진지하게 몰두한다.
+고전 동화책의 세밀한 채색화처럼 옷감이나 돌의 결, 빛이 닿는 면을 공들여 그린다.
+장소에 어울리는 색과 광원을 고르고, 배경은 멀어질수록 윤곽을 부드럽게 처리한다.
+화면은 그림으로 가득 채운다. 글씨, 말풍선, 카드 테두리, 워터마크는 넣지 않는다.
+
+전생 기록
+{story}"""
     response = OpenAI(api_key=api_key).images.generate(
         model="gpt-image-2.6-flare",
         prompt=prompt,
@@ -216,12 +230,6 @@ if submitted:
                     "category": category,
                     "title": title,
                     "story": story,
-                    "image_prompt": (
-                        "Create a vertical illustrated past-life card. The main subject is "
-                        f"{title}. Depict the setting and event in this Korean story: {story}. "
-                        "Storybook realism, expressive details, cinematic lighting. "
-                        "No words, numbers, border or watermark."
-                    ),
                     "image_bytes": None,
                     "image_error": None,
                 }
@@ -250,7 +258,7 @@ if result:
         if st.button("이미지 생성하기 · 유료 API 사용", use_container_width=True):
             with st.spinner("전생의 모습을 복원하는 중..."):
                 try:
-                    result["image_bytes"] = generate_image(image_key, result["image_prompt"])
+                    result["image_bytes"] = generate_image(image_key, result["title"], display_story)
                     result["image_error"] = None
                     st.rerun()
                 except Exception as error:
